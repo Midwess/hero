@@ -142,7 +142,7 @@ buildable by feature on supported native and WASM targets.
 
 [package]
 name = "midwess-hero"
-version = "1.5.1"
+version = "1.5.2"
 edition = "2021"
 description = "Opt-in cross-platform runtime and service integration utilities"
 repository = "https://github.com/Midwess/hero"
@@ -259,7 +259,7 @@ wasm-bindgen-test = "0.3"
   "crate": {
     "name": "midwess-hero",
     "lib_name": "hero",
-    "version": "1.5.1",
+    "version": "1.5.2",
     "default_features": [],
     "cargo_manifest": "Cargo.toml"
   },
