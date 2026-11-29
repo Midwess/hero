@@ -6,6 +6,7 @@
 //! `host.docker.internal`.
 
 use std::env;
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use log::error;
@@ -115,6 +116,9 @@ pub struct TcpConnection {
 }
 
 /// Finds the first available dual-stack TCP listener in Hero's port range.
+///
+/// On Unix, the listener can reuse an address after a previous listener closes.
+/// Only an address already in use advances the port scan.
 pub async fn find_tcp_listener(from: Option<u16>) -> Result<TcpConnection> {
     let base_port: u16 = from.unwrap_or(3000); // Starting port
     let max_port: u16 = 50100; // Maximum port to try
@@ -136,38 +140,41 @@ pub async fn find_tcp_listener(from: Option<u16>) -> Result<TcpConnection> {
             return Err(Error::Listener(format!("Failed to enable dual-stack TCP socket: {error}")));
         }
 
+        #[cfg(unix)]
+        if let Err(error) = socket.set_reuse_address(true) {
+            error!(target: "tcp-listener", "Failed to enable TCP address reuse: {}", error);
+            return Err(Error::Listener(format!("Failed to enable TCP address reuse: {error}")));
+        }
+
         if let Err(error) = socket.set_nonblocking(true) {
             error!(target: "tcp-listener", "Failed to set TCP socket nonblocking: {}", error);
             return Err(Error::Listener(format!("Failed to set TCP socket nonblocking: {error}")));
         }
 
-        match socket.bind(&addr.into()) {
-            Ok(()) => {
-                if let Err(error) = socket.listen(512) {
-                    error!(target: "tcp-listener", "Failed to listen on TCP socket: {}", error);
-                    return Err(Error::Listener(format!("Failed to listen on TCP socket: {error}")));
+        match socket.bind(&addr.into()).and_then(|()| socket.listen(512)) {
+            Ok(()) => match TokioTcpListener::from_std(socket.into()) {
+                Ok(listener) => {
+                    println!("TCP server successfully bound to {addr}");
+                    break listener;
                 }
-                match TokioTcpListener::from_std(socket.into()) {
-                    Ok(listener) => {
-                        println!("TCP server successfully bound to {addr}");
-                        break listener;
-                    }
-                    Err(error) => {
-                        error!(target: "tcp-listener", "Failed to create TokioTcpListener: {}", error);
-                        return Err(Error::Listener(format!("Failed to create TokioTcpListener: {error}")));
-                    }
+                Err(error) => {
+                    error!(target: "tcp-listener", "Failed to create TokioTcpListener: {}", error);
+                    return Err(Error::Listener(format!("Failed to create TokioTcpListener: {error}")));
                 }
-            }
-            Err(_) => {
-                port += 1;
-
-                if port > max_port {
+            },
+            Err(error) if error.kind() == ErrorKind::AddrInUse => {
+                if port >= max_port {
                     error!(
                         target: "tcp-listener",
                         "No available ports in range {base_port}-{max_port}"
                     );
                     return Err(Error::Listener("No port available".to_owned()));
                 }
+                port += 1;
+            }
+            Err(error) => {
+                error!(target: "tcp-listener", "Failed to bind TCP listener on {addr}: {error}");
+                return Err(Error::Listener(format!("Failed to bind TCP listener on {addr}: {error}")));
             }
         }
     };
