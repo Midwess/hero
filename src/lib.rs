@@ -28,6 +28,8 @@
 //!
 //! # Where to start
 //!
+//! - Use `allocator` for the process allocator and its memory profile:
+//!   `#[hero::main(memory = "lean")]` above `main`.
 //! - Use `cancellation` for structured cancellation trees and scoped work.
 //! - Use `pool` for bounded, automatically returned infrastructure resources.
 //! - Use `distributed-id` for process-local Snowflake-style identifiers, and
@@ -41,6 +43,12 @@
 //! Each module documents its runtime behavior, failure modes, and intended
 //! composition with related features.
 
+#[cfg(all(feature = "allocator", not(target_family = "wasm")))]
+#[cfg_attr(docsrs, doc(cfg(feature = "allocator")))]
+pub mod allocator;
+#[cfg(all(feature = "allocator", not(target_family = "wasm")))]
+#[cfg_attr(docsrs, doc(cfg(feature = "allocator")))]
+pub use midwess_hero_macros::main;
 #[cfg(all(feature = "api-gateway", not(target_family = "wasm")))]
 #[cfg_attr(docsrs, doc(cfg(feature = "api-gateway")))]
 pub mod api_gateway;

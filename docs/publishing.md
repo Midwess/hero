@@ -3,7 +3,11 @@
 ## Crate Releases
 
 Hero releases start at `1.0.0`. To release a new version, update the package
-version in `Cargo.toml` and keep `hero.features.json` synchronized. A push to
+version in `Cargo.toml` and keep `hero.features.json` synchronized.
+The attribute macros live in `macros/` as `midwess-hero-macros`; give that
+crate the same version and update the `midwess-hero-macros` dependency in the
+root `Cargo.toml` to match. The workflow publishes `midwess-hero-macros` before
+`midwess-hero`, skipping either when its version is already on crates.io. A push to
 `main` that increases the stable semantic version runs the release workflow.
 
 The workflow validates native and WASM feature combinations, performs a Cargo

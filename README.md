@@ -69,6 +69,7 @@ the scenario. Optional additions are conventions, not transitive requirements.
 | Backend using object storage | `s3` | `logger`, `retry` when imported |
 | Backend sending rendered email | `smtp` | `logger`, `retry`, `task` when imported |
 | Reusable infrastructure resource pool | `pool` | None |
+| Service billed by resident memory | `allocator` | `allocator-c-malloc` when C libraries allocate, `allocator-heap-profiling` for heap profiles |
 | Browser HTTP/OPFS client | `wasm` | `cancellation`, `stream`, `time`, `logger` when imported |
 
 If the application framework already binds its listener, omit
@@ -82,6 +83,9 @@ for details, exact API paths, environment variables, and related capabilities.
 
 | Feature | API root | Target | Implies | Introduction |
 | --- | --- | --- | --- | --- |
+| [`allocator`](docs/features/allocator.md) | `hero::allocator` | Native | None | Install jemalloc with a memory profile and turn transparent huge pages off. |
+| [`allocator-c-malloc`](docs/features/allocator-c-malloc.md) | `hero::allocator` | Native | `allocator` | Serve the C library's malloc from jemalloc on Linux as well. |
+| [`allocator-heap-profiling`](docs/features/allocator-heap-profiling.md) | `hero::allocator` | Native | `allocator` | Swap jemalloc for the dhat heap profiler behind a binary feature. |
 | [`api-gateway`](docs/features/api-gateway.md) | `hero::api_gateway` | Native | None | Define and register Kong services, routes, and plugins. |
 | [`cancellation`](docs/features/cancellation.md) | `hero::cancellation` | Native/WASM | None | Propagate structured, scoped cancellation through async work. |
 | [`config`](docs/features/config.md) | `hero::config` | Native/WASM | None | Read the standard Midwess Kong and environment configuration. |

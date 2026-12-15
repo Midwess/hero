@@ -89,53 +89,48 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo test --all-features
-          cargo clippy --all-targets --all-features -- -D warnings
+          cargo test --features allocator --test allocator
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
           scripts/check-features.sh --all
           scripts/check-exclusions.sh
           scripts/check-docs.sh
           RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
           RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --target wasm32-unknown-unknown --no-default-features --features cancellation,config,distributed-id,env,finally,logger,maybe,never-send,number,pool,retry,stream,string,throttle-future,time,wasm,yield-container
-          cargo publish --dry-run --locked
-      - name: Check crates.io index
-        if: steps.release.outputs.changed == 'true'
-        id: registry
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
-        run: |
-          set -euo pipefail
-          status=$(curl --silent --show-error --output /tmp/crates-io-index.jsonl \
-            --write-out '%{http_code}' \
-            --user-agent 'midwess-hero-release-workflow/1.0 (https://github.com/Midwess/hero)' \
-            "https://index.crates.io/mi/dw/midwess-hero")
-          case "$status" in
-            200)
-              if jq --slurp --exit-status --arg version "$VERSION" \
-                'any(.[]; .vers == $version)' /tmp/crates-io-index.jsonl >/dev/null; then
-                echo "exists=true" >> "$GITHUB_OUTPUT"
-                echo "midwess-hero $VERSION is already published; skipping Cargo upload."
-              else
-                echo "exists=false" >> "$GITHUB_OUTPUT"
-              fi
-              ;;
-            404)
-              echo "exists=false" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "crates.io returned HTTP $status" >&2
-              exit 1
-              ;;
-          esac
+          cargo publish --dry-run --locked --workspace
       - name: Publish to crates.io
-        if: steps.release.outputs.changed == 'true' && steps.registry.outputs.exists == 'false'
+        if: steps.release.outputs.changed == 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           set -euo pipefail
-          if [[ -z "${CARGO_REGISTRY_TOKEN:-}" ]]; then
-            echo "CARGO_REGISTRY_TOKEN is not available to this repository" >&2
-            exit 1
-          fi
-          cargo publish --locked
+          # The attribute macros first: midwess-hero depends on their version.
+          for crate in midwess-hero-macros midwess-hero; do
+            version=$(cargo metadata --no-deps --format-version 1 | jq --raw-output \
+              --arg crate "$crate" '.packages[] | select(.name == $crate) | .version')
+            status=$(curl --silent --show-error --output /tmp/crates-io-index.jsonl \
+              --write-out '%{http_code}' \
+              --user-agent 'midwess-hero-release-workflow/1.0 (https://github.com/Midwess/hero)' \
+              "https://index.crates.io/${crate:0:2}/${crate:2:2}/$crate")
+            case "$status" in
+              200)
+                if jq --slurp --exit-status --arg version "$version" \
+                  'any(.[]; .vers == $version)' /tmp/crates-io-index.jsonl >/dev/null; then
+                  echo "$crate $version is already published; skipping Cargo upload."
+                  continue
+                fi
+                ;;
+              404) ;;
+              *)
+                echo "crates.io returned HTTP $status for $crate" >&2
+                exit 1
+                ;;
+            esac
+            if [[ -z "${CARGO_REGISTRY_TOKEN:-}" ]]; then
+              echo "CARGO_REGISTRY_TOKEN is not available to this repository" >&2
+              exit 1
+            fi
+            cargo publish --locked --package "$crate"
+          done
       - name: Create GitHub release
         if: steps.release.outputs.changed == 'true'
         env:

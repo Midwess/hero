@@ -1,6 +1,6 @@
 [package]
 name = "midwess-hero"
-version = "1.5.2"
+version = "1.6.0"
 edition = "2021"
 description = "Opt-in cross-platform runtime and service integration utilities"
 repository = "https://github.com/Midwess/hero"
@@ -10,6 +10,9 @@ readme = "README.md"
 license = "MIT"
 keywords = ["midwess", "async", "infrastructure", "wasm", "gateway"]
 categories = ["asynchronous", "web-programming"]
+
+[workspace]
+members = ["macros"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -23,6 +26,9 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
+allocator = ["dep:midwess-hero-macros", "dep:tikv-jemallocator", "dep:tikv-jemalloc-ctl", "dep:rustix"]
+allocator-c-malloc = ["allocator", "tikv-jemallocator/unprefixed_malloc_on_supported_platforms", "midwess-hero-macros/c-malloc"]
+allocator-heap-profiling = ["allocator", "dep:dhat"]
 api-gateway = ["dep:async-trait", "dep:log", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:thiserror"]
 cancellation = ["dep:event-listener", "dep:futures", "dep:futures-timer", "dep:n0-future", "dep:parking_lot", "dep:serde", "dep:thiserror", "dep:tokio"]
 config = []
@@ -52,6 +58,7 @@ wasm = ["dep:anyhow", "dep:bytes", "dep:futures", "dep:futures-util", "dep:js-sy
 yield-container = ["dep:futures-timer", "dep:futures-util", "dep:n0-future", "dep:thiserror"]
 
 [dependencies]
+midwess-hero-macros = { version = "1.6.0", path = "macros", optional = true }
 async-trait = { version = "0.1.88", optional = true }
 chrono = { version = "0.4.39", optional = true }
 event-listener = { version = "5.4.1", optional = true }
@@ -84,6 +91,14 @@ socket2 = { version = "0.6.3", optional = true }
 tokio-stream = { version = "0.1.16", default-features = false, optional = true }
 tonic = { version = "0.13.1", default-features = false, features = ["transport"], optional = true }
 
+[target.'cfg(not(any(target_family = "wasm", target_env = "msvc")))'.dependencies]
+tikv-jemallocator = { version = "0.8", optional = true }
+tikv-jemalloc-ctl = { version = "0.8", features = ["stats"], optional = true }
+dhat = { version = "0.3.3", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["thread"], optional = true }
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 anyhow = { version = "1.0.98", optional = true }
 bytes = { version = "1.10.1", optional = true }
@@ -96,6 +111,7 @@ wasm-streams = { version = "0.4.2", optional = true }
 web-sys = { version = "0.3.80", optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+tikv-jemalloc-ctl = { version = "0.8", features = ["stats"] }
 reqwest = { version = "0.12.22", default-features = false, features = ["multipart", "rustls-tls"] }
 tokio = { version = "1.46.1", default-features = false, features = ["macros", "rt-multi-thread", "test-util"] }
 

@@ -8,6 +8,9 @@ if [[ "$mode" != "--all" && "$mode" != "--native" && "$mode" != "--wasm" ]]; the
 fi
 
 native_features=(
+    allocator
+    allocator-c-malloc
+    allocator-heap-profiling
     api-gateway
     cancellation
     config

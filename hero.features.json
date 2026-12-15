@@ -4,11 +4,44 @@
   "crate": {
     "name": "midwess-hero",
     "lib_name": "hero",
-    "version": "1.5.2",
+    "version": "1.6.0",
     "default_features": [],
     "cargo_manifest": "Cargo.toml"
   },
   "features": [
+    {
+      "name": "allocator",
+      "api_root": "hero::allocator",
+      "targets": ["native"],
+      "implies": [],
+      "summary": "Install jemalloc with a memory profile and turn transparent huge pages off.",
+      "enable_when": ["A binary chooses its global allocator and memory profile with #[hero::main].", "A service reports allocator memory in health logs through hero::allocator::stats."],
+      "primary_apis": ["hero::main", "hero::allocator::stats", "hero::allocator::Stats", "hero::allocator::disable_transparent_huge_pages"],
+      "environment": ["_RJEM_MALLOC_CONF"],
+      "docs": "docs/features/allocator.md"
+    },
+    {
+      "name": "allocator-c-malloc",
+      "api_root": "hero::allocator",
+      "targets": ["native"],
+      "implies": ["allocator"],
+      "summary": "Serve the C library's malloc from jemalloc on Linux as well.",
+      "enable_when": ["A binary links C libraries, such as zstd or TLS, whose memory should follow the same profile."],
+      "primary_apis": ["hero::main"],
+      "environment": ["MALLOC_CONF"],
+      "docs": "docs/features/allocator-c-malloc.md"
+    },
+    {
+      "name": "allocator-heap-profiling",
+      "api_root": "hero::allocator",
+      "targets": ["native"],
+      "implies": ["allocator"],
+      "summary": "Swap jemalloc for the dhat heap profiler behind a binary feature.",
+      "enable_when": ["A binary records heap profiles with dhat through #[hero::main(heap_profiling = \"...\")]."],
+      "primary_apis": ["hero::allocator::dhat"],
+      "environment": [],
+      "docs": "docs/features/allocator-heap-profiling.md"
+    },
     {
       "name": "api-gateway",
       "api_root": "hero::api_gateway",

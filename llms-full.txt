@@ -71,6 +71,7 @@ the scenario. Optional additions are conventions, not transitive requirements.
 | Backend using object storage | `s3` | `logger`, `retry` when imported |
 | Backend sending rendered email | `smtp` | `logger`, `retry`, `task` when imported |
 | Reusable infrastructure resource pool | `pool` | None |
+| Service billed by resident memory | `allocator` | `allocator-c-malloc` when C libraries allocate, `allocator-heap-profiling` for heap profiles |
 | Browser HTTP/OPFS client | `wasm` | `cancellation`, `stream`, `time`, `logger` when imported |
 
 If the application framework already binds its listener, omit
@@ -84,6 +85,9 @@ for details, exact API paths, environment variables, and related capabilities.
 
 | Feature | API root | Target | Implies | Introduction |
 | --- | --- | --- | --- | --- |
+| [`allocator`](docs/features/allocator.md) | `hero::allocator` | Native | None | Install jemalloc with a memory profile and turn transparent huge pages off. |
+| [`allocator-c-malloc`](docs/features/allocator-c-malloc.md) | `hero::allocator` | Native | `allocator` | Serve the C library's malloc from jemalloc on Linux as well. |
+| [`allocator-heap-profiling`](docs/features/allocator-heap-profiling.md) | `hero::allocator` | Native | `allocator` | Swap jemalloc for the dhat heap profiler behind a binary feature. |
 | [`api-gateway`](docs/features/api-gateway.md) | `hero::api_gateway` | Native | None | Define and register Kong services, routes, and plugins. |
 | [`cancellation`](docs/features/cancellation.md) | `hero::cancellation` | Native/WASM | None | Propagate structured, scoped cancellation through async work. |
 | [`config`](docs/features/config.md) | `hero::config` | Native/WASM | None | Read the standard Midwess Kong and environment configuration. |
@@ -142,7 +146,7 @@ buildable by feature on supported native and WASM targets.
 
 [package]
 name = "midwess-hero"
-version = "1.5.2"
+version = "1.6.0"
 edition = "2021"
 description = "Opt-in cross-platform runtime and service integration utilities"
 repository = "https://github.com/Midwess/hero"
@@ -152,6 +156,9 @@ readme = "README.md"
 license = "MIT"
 keywords = ["midwess", "async", "infrastructure", "wasm", "gateway"]
 categories = ["asynchronous", "web-programming"]
+
+[workspace]
+members = ["macros"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -165,6 +172,9 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
+allocator = ["dep:midwess-hero-macros", "dep:tikv-jemallocator", "dep:tikv-jemalloc-ctl", "dep:rustix"]
+allocator-c-malloc = ["allocator", "tikv-jemallocator/unprefixed_malloc_on_supported_platforms", "midwess-hero-macros/c-malloc"]
+allocator-heap-profiling = ["allocator", "dep:dhat"]
 api-gateway = ["dep:async-trait", "dep:log", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:thiserror"]
 cancellation = ["dep:event-listener", "dep:futures", "dep:futures-timer", "dep:n0-future", "dep:parking_lot", "dep:serde", "dep:thiserror", "dep:tokio"]
 config = []
@@ -194,6 +204,7 @@ wasm = ["dep:anyhow", "dep:bytes", "dep:futures", "dep:futures-util", "dep:js-sy
 yield-container = ["dep:futures-timer", "dep:futures-util", "dep:n0-future", "dep:thiserror"]
 
 [dependencies]
+midwess-hero-macros = { version = "1.6.0", path = "macros", optional = true }
 async-trait = { version = "0.1.88", optional = true }
 chrono = { version = "0.4.39", optional = true }
 event-listener = { version = "5.4.1", optional = true }
@@ -226,6 +237,14 @@ socket2 = { version = "0.6.3", optional = true }
 tokio-stream = { version = "0.1.16", default-features = false, optional = true }
 tonic = { version = "0.13.1", default-features = false, features = ["transport"], optional = true }
 
+[target.'cfg(not(any(target_family = "wasm", target_env = "msvc")))'.dependencies]
+tikv-jemallocator = { version = "0.8", optional = true }
+tikv-jemalloc-ctl = { version = "0.8", features = ["stats"], optional = true }
+dhat = { version = "0.3.3", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["thread"], optional = true }
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 anyhow = { version = "1.0.98", optional = true }
 bytes = { version = "1.10.1", optional = true }
@@ -238,6 +257,7 @@ wasm-streams = { version = "0.4.2", optional = true }
 web-sys = { version = "0.3.80", optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+tikv-jemalloc-ctl = { version = "0.8", features = ["stats"] }
 reqwest = { version = "0.12.22", default-features = false, features = ["multipart", "rustls-tls"] }
 tokio = { version = "1.46.1", default-features = false, features = ["macros", "rt-multi-thread", "test-util"] }
 
@@ -259,11 +279,44 @@ wasm-bindgen-test = "0.3"
   "crate": {
     "name": "midwess-hero",
     "lib_name": "hero",
-    "version": "1.5.2",
+    "version": "1.6.0",
     "default_features": [],
     "cargo_manifest": "Cargo.toml"
   },
   "features": [
+    {
+      "name": "allocator",
+      "api_root": "hero::allocator",
+      "targets": ["native"],
+      "implies": [],
+      "summary": "Install jemalloc with a memory profile and turn transparent huge pages off.",
+      "enable_when": ["A binary chooses its global allocator and memory profile with #[hero::main].", "A service reports allocator memory in health logs through hero::allocator::stats."],
+      "primary_apis": ["hero::main", "hero::allocator::stats", "hero::allocator::Stats", "hero::allocator::disable_transparent_huge_pages"],
+      "environment": ["_RJEM_MALLOC_CONF"],
+      "docs": "docs/features/allocator.md"
+    },
+    {
+      "name": "allocator-c-malloc",
+      "api_root": "hero::allocator",
+      "targets": ["native"],
+      "implies": ["allocator"],
+      "summary": "Serve the C library's malloc from jemalloc on Linux as well.",
+      "enable_when": ["A binary links C libraries, such as zstd or TLS, whose memory should follow the same profile."],
+      "primary_apis": ["hero::main"],
+      "environment": ["MALLOC_CONF"],
+      "docs": "docs/features/allocator-c-malloc.md"
+    },
+    {
+      "name": "allocator-heap-profiling",
+      "api_root": "hero::allocator",
+      "targets": ["native"],
+      "implies": ["allocator"],
+      "summary": "Swap jemalloc for the dhat heap profiler behind a binary feature.",
+      "enable_when": ["A binary records heap profiles with dhat through #[hero::main(heap_profiling = \"...\")]."],
+      "primary_apis": ["hero::allocator::dhat"],
+      "environment": [],
+      "docs": "docs/features/allocator-heap-profiling.md"
+    },
     {
       "name": "api-gateway",
       "api_root": "hero::api_gateway",
@@ -608,6 +661,8 @@ When releasing Hero:
 
 1. Increase the stable semantic version in `Cargo.toml`.
 2. Set the same version in `hero.features.json`.
+   Give `macros/Cargo.toml` (`midwess-hero-macros`) and its dependency entry in
+   the root `Cargo.toml` the same version.
 3. Regenerate feature pages and `llms-full.txt`.
 4. Push to `main`; `.github/workflows/release.yml` publishes the crate and
    creates the matching GitHub release after validation.
@@ -739,6 +794,9 @@ the consuming project.
 
 | Feature | API root | Target | Purpose |
 | --- | --- | --- | --- |
+| [`allocator`](allocator.md) | `hero::allocator` | Native | Install jemalloc with a memory profile and turn transparent huge pages off. |
+| [`allocator-c-malloc`](allocator-c-malloc.md) | `hero::allocator` | Native | Serve the C library's malloc from jemalloc on Linux as well. |
+| [`allocator-heap-profiling`](allocator-heap-profiling.md) | `hero::allocator` | Native | Swap jemalloc for the dhat heap profiler behind a binary feature. |
 | [`api-gateway`](api-gateway.md) | `hero::api_gateway` | Native | Define and register Kong services, routes, and plugins. |
 | [`cancellation`](cancellation.md) | `hero::cancellation` | Native and `wasm32-unknown-unknown` | Propagate structured, scoped cancellation through async work. |
 | [`config`](config.md) | `hero::config` | Native and `wasm32-unknown-unknown` | Read the standard Midwess Kong and deployment configuration. |
@@ -769,6 +827,202 @@ the consuming project.
 
 The machine-readable equivalent is [`hero.features.json`](../../hero.features.json).
 The executable feature graph is [`Cargo.toml`](../../Cargo.toml).
+
+---
+
+# Source: docs/features/allocator.md
+
+---
+feature: allocator
+api_root: hero::allocator
+targets: [native]
+implies: []
+catalog_schema: 1
+---
+
+# allocator
+
+Install jemalloc with a memory profile and turn transparent huge pages off.
+
+## Enable
+
+```toml
+[dependencies]
+hero = {
+    package = "midwess-hero",
+    version = "1",
+    features = ["allocator"]
+}
+```
+
+## Availability
+
+- API root: `hero::allocator`
+- Target: Native
+- Implied Hero features: None
+
+## Enable When
+
+- A binary chooses its global allocator and memory profile with #[hero::main].
+- A service reports allocator memory in health logs through hero::allocator::stats.
+
+## Primary APIs
+
+- `hero::main`
+- `hero::allocator::stats`
+- `hero::allocator::Stats`
+- `hero::allocator::disable_transparent_huge_pages`
+
+## Import Example
+
+```rust,no_run
+use hero::main;
+```
+
+## Environment
+
+- `_RJEM_MALLOC_CONF`
+
+## Selection Notes
+
+- Hero's default feature set is empty.
+- Enable `allocator` only when the consuming code uses this capability.
+- Features listed under "Implied Hero features" are enabled automatically by Cargo.
+- Validate the consuming project's actual target after changing its feature list.
+
+## Related Documentation
+
+- [Feature index](README.md)
+- [Hero overview](../../README.md)
+- [Machine-readable catalog](../../hero.features.json)
+
+---
+
+# Source: docs/features/allocator-c-malloc.md
+
+---
+feature: allocator-c-malloc
+api_root: hero::allocator
+targets: [native]
+implies: [allocator]
+catalog_schema: 1
+---
+
+# allocator-c-malloc
+
+Serve the C library's malloc from jemalloc on Linux as well.
+
+## Enable
+
+```toml
+[dependencies]
+hero = {
+    package = "midwess-hero",
+    version = "1",
+    features = ["allocator-c-malloc"]
+}
+```
+
+## Availability
+
+- API root: `hero::allocator`
+- Target: Native
+- Implied Hero features: `allocator`
+
+## Enable When
+
+- A binary links C libraries, such as zstd or TLS, whose memory should follow the same profile.
+
+## Primary APIs
+
+- `hero::main`
+
+## Import Example
+
+```rust,no_run
+use hero::main;
+```
+
+## Environment
+
+- `MALLOC_CONF`
+
+## Selection Notes
+
+- Hero's default feature set is empty.
+- Enable `allocator-c-malloc` only when the consuming code uses this capability.
+- Features listed under "Implied Hero features" are enabled automatically by Cargo.
+- Validate the consuming project's actual target after changing its feature list.
+
+## Related Documentation
+
+- [Feature index](README.md)
+- [Hero overview](../../README.md)
+- [Machine-readable catalog](../../hero.features.json)
+
+---
+
+# Source: docs/features/allocator-heap-profiling.md
+
+---
+feature: allocator-heap-profiling
+api_root: hero::allocator
+targets: [native]
+implies: [allocator]
+catalog_schema: 1
+---
+
+# allocator-heap-profiling
+
+Swap jemalloc for the dhat heap profiler behind a binary feature.
+
+## Enable
+
+```toml
+[dependencies]
+hero = {
+    package = "midwess-hero",
+    version = "1",
+    features = ["allocator-heap-profiling"]
+}
+```
+
+## Availability
+
+- API root: `hero::allocator`
+- Target: Native
+- Implied Hero features: `allocator`
+
+## Enable When
+
+- A binary records heap profiles with dhat through #[hero::main(heap_profiling = "...")].
+
+## Primary APIs
+
+- `hero::allocator::dhat`
+
+## Import Example
+
+```rust,no_run
+use hero::allocator::dhat;
+```
+
+## Environment
+
+This feature does not define environment variables.
+
+## Selection Notes
+
+- Hero's default feature set is empty.
+- Enable `allocator-heap-profiling` only when the consuming code uses this capability.
+- Features listed under "Implied Hero features" are enabled automatically by Cargo.
+- Validate the consuming project's actual target after changing its feature list.
+
+## Related Documentation
+
+- [Feature index](README.md)
+- [Hero overview](../../README.md)
+- [Machine-readable catalog](../../hero.features.json)
 
 ---
 
@@ -2682,7 +2936,11 @@ rules in `docs/indexing.md`.
 ## Crate Releases
 
 Hero releases start at `1.0.0`. To release a new version, update the package
-version in `Cargo.toml` and keep `hero.features.json` synchronized. A push to
+version in `Cargo.toml` and keep `hero.features.json` synchronized.
+The attribute macros live in `macros/` as `midwess-hero-macros`; give that
+crate the same version and update the `midwess-hero-macros` dependency in the
+root `Cargo.toml` to match. The workflow publishes `midwess-hero-macros` before
+`midwess-hero`, skipping either when its version is already on crates.io. A push to
 `main` that increases the stable semantic version runs the release workflow.
 
 The workflow validates native and WASM feature combinations, performs a Cargo

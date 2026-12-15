@@ -5,6 +5,9 @@ the consuming project.
 
 | Feature | API root | Target | Purpose |
 | --- | --- | --- | --- |
+| [`allocator`](allocator.md) | `hero::allocator` | Native | Install jemalloc with a memory profile and turn transparent huge pages off. |
+| [`allocator-c-malloc`](allocator-c-malloc.md) | `hero::allocator` | Native | Serve the C library's malloc from jemalloc on Linux as well. |
+| [`allocator-heap-profiling`](allocator-heap-profiling.md) | `hero::allocator` | Native | Swap jemalloc for the dhat heap profiler behind a binary feature. |
 | [`api-gateway`](api-gateway.md) | `hero::api_gateway` | Native | Define and register Kong services, routes, and plugins. |
 | [`cancellation`](cancellation.md) | `hero::cancellation` | Native and `wasm32-unknown-unknown` | Propagate structured, scoped cancellation through async work. |
 | [`config`](config.md) | `hero::config` | Native and `wasm32-unknown-unknown` | Read the standard Midwess Kong and deployment configuration. |
