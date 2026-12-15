@@ -4,7 +4,7 @@
   "crate": {
     "name": "midwess-hero",
     "lib_name": "hero",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "default_features": [],
     "cargo_manifest": "Cargo.toml"
   },
@@ -36,10 +36,10 @@
       "api_root": "hero::allocator",
       "targets": ["native"],
       "implies": ["allocator"],
-      "summary": "Swap jemalloc for the dhat heap profiler behind a binary feature.",
-      "enable_when": ["A binary records heap profiles with dhat through #[hero::main(heap_profiling = \"...\")]."],
-      "primary_apis": ["hero::allocator::dhat"],
-      "environment": [],
+      "summary": "Replace jemalloc with the dhat heap profiler and profile every #[hero::main] binary of the build.",
+      "enable_when": ["A build records heap profiles, for instance cargo build --features hero/allocator-heap-profiling."],
+      "primary_apis": ["hero::allocator::finish_heap_profile", "hero::allocator::HeapProfile"],
+      "environment": ["HERO_HEAP_PROFILE"],
       "docs": "docs/features/allocator-heap-profiling.md"
     },
     {

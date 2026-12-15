@@ -59,12 +59,19 @@ use syn::{parse::Parser, ItemFn, LitBool, LitInt, LitStr};
 /// - `arenas = N`: how many threads can allocate at once without waiting on each other;
 ///   each arena keeps its own freed pages.
 /// - `huge_pages = true`: leaves transparent huge pages as the host sets them.
-/// - `heap_profiling = "feature"`: when the binary's Cargo feature of that name is on,
-///   installs dhat (`hero::allocator::dhat::Alloc`) instead of jemalloc, for heap
-///   profiles. The program starts its own `dhat::Profiler`. The feature must enable
-///   Hero's `allocator-heap-profiling`.
 /// - `crate = "path"`: the path Hero is imported under, when the attribute cannot find it
 ///   in the binary's manifest.
+///
+/// # Heap profiles
+///
+/// With Hero's `allocator-heap-profiling` feature on, for instance
+/// `cargo build --features hero/allocator-heap-profiling`, the attribute installs the dhat
+/// heap profiler instead of jemalloc and starts it as `main` begins. The profile, with the
+/// call stack of every allocation site, is written to `HERO_HEAP_PROFILE`
+/// (`dhat-heap.json`) when `main` returns, or earlier by
+/// `hero::allocator::finish_heap_profile`. dhat is several times slower and keeps far more
+/// memory than jemalloc, so leave the feature off in production builds. No code in the
+/// binary changes.
 ///
 /// `MALLOC_CONF` (with Hero's `allocator-c-malloc`, on Linux) or `_RJEM_MALLOC_CONF`
 /// overrides the profile's jemalloc options at run time. jemalloc is not used on
@@ -83,18 +90,16 @@ struct Settings {
     decay_ms: Option<u64>,
     arenas: Option<u32>,
     huge_pages: bool,
-    heap_profiling: Option<String>,
     path: Option<syn::Path>,
 }
 
 fn expand(attributes: Tokens, item: Tokens) -> syn::Result<Tokens> {
-    let function: ItemFn = syn::parse2(item)?;
+    let mut function: ItemFn = syn::parse2(item)?;
     let mut settings = Settings {
         profile: "lean".to_owned(),
         decay_ms: None,
         arenas: None,
         huge_pages: false,
-        heap_profiling: None,
         path: None,
     };
     syn::meta::parser(|meta| {
@@ -118,12 +123,10 @@ fn expand(attributes: Tokens, item: Tokens) -> syn::Result<Tokens> {
             }
         } else if meta.path.is_ident("huge_pages") {
             settings.huge_pages = value.parse::<LitBool>()?.value;
-        } else if meta.path.is_ident("heap_profiling") {
-            settings.heap_profiling = Some(value.parse::<LitStr>()?.value());
         } else if meta.path.is_ident("crate") {
             settings.path = Some(value.parse::<LitStr>()?.parse()?);
         } else {
-            return Err(meta.error("expected memory, decay_ms, arenas, huge_pages, heap_profiling or crate"));
+            return Err(meta.error("expected memory, decay_ms, arenas, huge_pages or crate"));
         }
         Ok(())
     })
@@ -133,30 +136,20 @@ fn expand(attributes: Tokens, item: Tokens) -> syn::Result<Tokens> {
         Some(path) => quote!(#path),
         None => hero_path()?,
     };
-    // jemalloc is the allocator unless the binary's profiling feature swaps in dhat.
-    let jemalloc = match &settings.heap_profiling {
-        Some(feature) => quote!(all(not(target_family = "wasm"), not(target_env = "msvc"), not(feature = #feature))),
-        None => quote!(all(not(target_family = "wasm"), not(target_env = "msvc"))),
-    };
-    let dhat = settings.heap_profiling.as_ref().map(|feature| {
+    // Hero's allocator-heap-profiling feature swaps dhat in for jemalloc and profiles
+    // `main` from its first statement.
+    let allocator = if cfg!(feature = "heap-profiling") {
+        function.block.stmts.insert(
+            0,
+            syn::parse_quote!(let __hero_heap_profile = #hero::allocator::HeapProfile::start();),
+        );
         quote! {
-            #[cfg(all(not(target_family = "wasm"), feature = #feature))]
+            #[cfg(not(target_family = "wasm"))]
             #[global_allocator]
             static __HERO_ALLOCATOR: #hero::allocator::dhat::Alloc = #hero::allocator::dhat::Alloc;
         }
-    });
-    let linux = options(&settings, true);
-    let other = options(&settings, false);
-    let (linux_length, other_length) = (linux.len(), other.len());
-    let (linux, other) = (
-        syn::LitByteStr::new(&linux, Span::call_site()),
-        syn::LitByteStr::new(&other, Span::call_site()),
-    );
-    // With the C library's malloc served too, jemalloc reads unprefixed names on Linux.
-    let linux_symbol = if cfg!(feature = "c-malloc") {
-        "malloc_conf"
     } else {
-        "_rjem_malloc_conf"
+        jemalloc(&settings, &hero)
     };
     let huge_pages = (!settings.huge_pages).then(|| {
         quote! {
@@ -173,6 +166,30 @@ fn expand(attributes: Tokens, item: Tokens) -> syn::Result<Tokens> {
     });
 
     Ok(quote! {
+        #allocator
+        #huge_pages
+        #function
+    })
+}
+
+/// jemalloc as the global allocator, with the profile's options in the symbol it reads
+/// them from.
+fn jemalloc(settings: &Settings, hero: &Tokens) -> Tokens {
+    let linux = options(settings, true);
+    let other = options(settings, false);
+    let (linux_length, other_length) = (linux.len(), other.len());
+    let (linux, other) = (
+        syn::LitByteStr::new(&linux, Span::call_site()),
+        syn::LitByteStr::new(&other, Span::call_site()),
+    );
+    // With the C library's malloc served too, jemalloc reads unprefixed names on Linux.
+    let linux_symbol = if cfg!(feature = "c-malloc") {
+        "malloc_conf"
+    } else {
+        "_rjem_malloc_conf"
+    };
+    let jemalloc = quote!(all(not(target_family = "wasm"), not(target_env = "msvc")));
+    quote! {
         #[cfg(#jemalloc)]
         #[global_allocator]
         static __HERO_ALLOCATOR: #hero::allocator::Jemalloc = #hero::allocator::Jemalloc;
@@ -186,11 +203,7 @@ fn expand(attributes: Tokens, item: Tokens) -> syn::Result<Tokens> {
         #[used]
         #[unsafe(export_name = "_rjem_malloc_conf")]
         static __HERO_MALLOC_CONF: &[u8; #other_length] = #other;
-
-        #dhat
-        #huge_pages
-        #function
-    })
+    }
 }
 
 /// The profile's jemalloc options as a NUL-terminated string. The background thread is

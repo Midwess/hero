@@ -14,10 +14,49 @@
 #[cfg(not(target_env = "msvc"))]
 pub use tikv_jemallocator::Jemalloc;
 
-/// The dhat heap profiler, which [`crate::main`] installs instead of jemalloc when its
-/// `heap_profiling` feature is on. Start a `dhat::Profiler` in `main` to record a profile.
+/// The dhat heap profiler, which [`crate::main`] installs instead of jemalloc when the
+/// `allocator-heap-profiling` feature is on.
 #[cfg(feature = "allocator-heap-profiling")]
 pub use dhat;
+
+/// The heap profile in progress, from [`HeapProfile::start`] until it is written.
+#[cfg(feature = "allocator-heap-profiling")]
+static HEAP_PROFILE: std::sync::Mutex<Option<dhat::Profiler>> = std::sync::Mutex::new(None);
+
+/// Records a dhat heap profile while it lives. [`crate::main`] starts one as `main` begins
+/// when the `allocator-heap-profiling` feature is on; the profile is written when it
+/// drops, at the end of `main`.
+#[cfg(feature = "allocator-heap-profiling")]
+pub struct HeapProfile(());
+
+#[cfg(feature = "allocator-heap-profiling")]
+impl HeapProfile {
+    /// Starts profiling every allocation. The profile goes to the file named by
+    /// `HERO_HEAP_PROFILE`, `dhat-heap.json` in the working directory by default, with
+    /// call stacks up to 40 frames deep.
+    pub fn start() -> Self {
+        let file = std::env::var_os("HERO_HEAP_PROFILE")
+            .filter(|file| !file.is_empty())
+            .unwrap_or_else(|| "dhat-heap.json".into());
+        let profiler = dhat::Profiler::builder().file_name(file).trim_backtraces(Some(40)).build();
+        *HEAP_PROFILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(profiler);
+        Self(())
+    }
+}
+
+#[cfg(feature = "allocator-heap-profiling")]
+impl Drop for HeapProfile {
+    fn drop(&mut self) {
+        finish_heap_profile();
+    }
+}
+
+/// Writes the heap profile now, for a process that does not return from `main`. Later
+/// calls, and every call in a build without `allocator-heap-profiling`, do nothing.
+pub fn finish_heap_profile() {
+    #[cfg(feature = "allocator-heap-profiling")]
+    drop(HEAP_PROFILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take());
+}
 
 /// Turns transparent huge pages off for the whole process, for memory mapped from now on.
 ///
@@ -47,10 +86,22 @@ pub struct Stats {
 ///
 /// `resident` minus `allocated` is what the allocator keeps beyond the program's live
 /// data. Returns `None` when jemalloc does not answer, such as on targets without it.
-/// When dhat is the global allocator the counters cover only what jemalloc served, which
-/// is close to nothing.
+/// While a heap profile runs (`allocator-heap-profiling`), `allocated` and `active` are
+/// dhat's live heap and `resident` is 0, since dhat does not track pages; before it starts
+/// or after it is written, `None`.
 pub fn stats() -> Option<Stats> {
-    #[cfg(not(target_env = "msvc"))]
+    #[cfg(feature = "allocator-heap-profiling")]
+    {
+        let profile = HEAP_PROFILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        profile.as_ref()?;
+        let live = dhat::HeapStats::get().curr_bytes;
+        Some(Stats {
+            allocated: live,
+            active: live,
+            resident: 0,
+        })
+    }
+    #[cfg(all(not(feature = "allocator-heap-profiling"), not(target_env = "msvc")))]
     {
         use tikv_jemalloc_ctl::{epoch, stats};
         epoch::advance().ok()?;
@@ -60,6 +111,6 @@ pub fn stats() -> Option<Stats> {
             resident: stats::resident::read().ok()?,
         })
     }
-    #[cfg(target_env = "msvc")]
+    #[cfg(all(not(feature = "allocator-heap-profiling"), target_env = "msvc"))]
     None
 }

@@ -8,7 +8,7 @@ catalog_schema: 1
 
 # allocator-heap-profiling
 
-Swap jemalloc for the dhat heap profiler behind a binary feature.
+Replace jemalloc with the dhat heap profiler and profile every #[hero::main] binary of the build.
 
 ## Enable
 
@@ -29,21 +29,22 @@ hero = {
 
 ## Enable When
 
-- A binary records heap profiles with dhat through #[hero::main(heap_profiling = "...")].
+- A build records heap profiles, for instance cargo build --features hero/allocator-heap-profiling.
 
 ## Primary APIs
 
-- `hero::allocator::dhat`
+- `hero::allocator::finish_heap_profile`
+- `hero::allocator::HeapProfile`
 
 ## Import Example
 
 ```rust,no_run
-use hero::allocator::dhat;
+use hero::allocator::finish_heap_profile;
 ```
 
 ## Environment
 
-This feature does not define environment variables.
+- `HERO_HEAP_PROFILE`
 
 ## Selection Notes
 

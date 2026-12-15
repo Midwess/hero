@@ -87,7 +87,7 @@ for details, exact API paths, environment variables, and related capabilities.
 | --- | --- | --- | --- | --- |
 | [`allocator`](docs/features/allocator.md) | `hero::allocator` | Native | None | Install jemalloc with a memory profile and turn transparent huge pages off. |
 | [`allocator-c-malloc`](docs/features/allocator-c-malloc.md) | `hero::allocator` | Native | `allocator` | Serve the C library's malloc from jemalloc on Linux as well. |
-| [`allocator-heap-profiling`](docs/features/allocator-heap-profiling.md) | `hero::allocator` | Native | `allocator` | Swap jemalloc for the dhat heap profiler behind a binary feature. |
+| [`allocator-heap-profiling`](docs/features/allocator-heap-profiling.md) | `hero::allocator` | Native | `allocator` | Replace jemalloc with the dhat heap profiler and profile every #[hero::main] binary of the build. |
 | [`api-gateway`](docs/features/api-gateway.md) | `hero::api_gateway` | Native | None | Define and register Kong services, routes, and plugins. |
 | [`cancellation`](docs/features/cancellation.md) | `hero::cancellation` | Native/WASM | None | Propagate structured, scoped cancellation through async work. |
 | [`config`](docs/features/config.md) | `hero::config` | Native/WASM | None | Read the standard Midwess Kong and environment configuration. |
@@ -146,7 +146,7 @@ buildable by feature on supported native and WASM targets.
 
 [package]
 name = "midwess-hero"
-version = "1.6.0"
+version = "1.7.0"
 edition = "2021"
 description = "Opt-in cross-platform runtime and service integration utilities"
 repository = "https://github.com/Midwess/hero"
@@ -174,7 +174,7 @@ crate-type = ["rlib", "cdylib"]
 default = []
 allocator = ["dep:midwess-hero-macros", "dep:tikv-jemallocator", "dep:tikv-jemalloc-ctl", "dep:rustix"]
 allocator-c-malloc = ["allocator", "tikv-jemallocator/unprefixed_malloc_on_supported_platforms", "midwess-hero-macros/c-malloc"]
-allocator-heap-profiling = ["allocator", "dep:dhat"]
+allocator-heap-profiling = ["allocator", "dep:dhat", "midwess-hero-macros/heap-profiling"]
 api-gateway = ["dep:async-trait", "dep:log", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:thiserror"]
 cancellation = ["dep:event-listener", "dep:futures", "dep:futures-timer", "dep:n0-future", "dep:parking_lot", "dep:serde", "dep:thiserror", "dep:tokio"]
 config = []
@@ -204,7 +204,7 @@ wasm = ["dep:anyhow", "dep:bytes", "dep:futures", "dep:futures-util", "dep:js-sy
 yield-container = ["dep:futures-timer", "dep:futures-util", "dep:n0-future", "dep:thiserror"]
 
 [dependencies]
-midwess-hero-macros = { version = "1.6.0", path = "macros", optional = true }
+midwess-hero-macros = { version = "1.7.0", path = "macros", optional = true }
 async-trait = { version = "0.1.88", optional = true }
 chrono = { version = "0.4.39", optional = true }
 event-listener = { version = "5.4.1", optional = true }
@@ -279,7 +279,7 @@ wasm-bindgen-test = "0.3"
   "crate": {
     "name": "midwess-hero",
     "lib_name": "hero",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "default_features": [],
     "cargo_manifest": "Cargo.toml"
   },
@@ -311,10 +311,10 @@ wasm-bindgen-test = "0.3"
       "api_root": "hero::allocator",
       "targets": ["native"],
       "implies": ["allocator"],
-      "summary": "Swap jemalloc for the dhat heap profiler behind a binary feature.",
-      "enable_when": ["A binary records heap profiles with dhat through #[hero::main(heap_profiling = \"...\")]."],
-      "primary_apis": ["hero::allocator::dhat"],
-      "environment": [],
+      "summary": "Replace jemalloc with the dhat heap profiler and profile every #[hero::main] binary of the build.",
+      "enable_when": ["A build records heap profiles, for instance cargo build --features hero/allocator-heap-profiling."],
+      "primary_apis": ["hero::allocator::finish_heap_profile", "hero::allocator::HeapProfile"],
+      "environment": ["HERO_HEAP_PROFILE"],
       "docs": "docs/features/allocator-heap-profiling.md"
     },
     {
@@ -796,7 +796,7 @@ the consuming project.
 | --- | --- | --- | --- |
 | [`allocator`](allocator.md) | `hero::allocator` | Native | Install jemalloc with a memory profile and turn transparent huge pages off. |
 | [`allocator-c-malloc`](allocator-c-malloc.md) | `hero::allocator` | Native | Serve the C library's malloc from jemalloc on Linux as well. |
-| [`allocator-heap-profiling`](allocator-heap-profiling.md) | `hero::allocator` | Native | Swap jemalloc for the dhat heap profiler behind a binary feature. |
+| [`allocator-heap-profiling`](allocator-heap-profiling.md) | `hero::allocator` | Native | Replace jemalloc with the dhat heap profiler and profile every #[hero::main] binary of the build. |
 | [`api-gateway`](api-gateway.md) | `hero::api_gateway` | Native | Define and register Kong services, routes, and plugins. |
 | [`cancellation`](cancellation.md) | `hero::cancellation` | Native and `wasm32-unknown-unknown` | Propagate structured, scoped cancellation through async work. |
 | [`config`](config.md) | `hero::config` | Native and `wasm32-unknown-unknown` | Read the standard Midwess Kong and deployment configuration. |
@@ -974,7 +974,7 @@ catalog_schema: 1
 
 # allocator-heap-profiling
 
-Swap jemalloc for the dhat heap profiler behind a binary feature.
+Replace jemalloc with the dhat heap profiler and profile every #[hero::main] binary of the build.
 
 ## Enable
 
@@ -995,21 +995,22 @@ hero = {
 
 ## Enable When
 
-- A binary records heap profiles with dhat through #[hero::main(heap_profiling = "...")].
+- A build records heap profiles, for instance cargo build --features hero/allocator-heap-profiling.
 
 ## Primary APIs
 
-- `hero::allocator::dhat`
+- `hero::allocator::finish_heap_profile`
+- `hero::allocator::HeapProfile`
 
 ## Import Example
 
 ```rust,no_run
-use hero::allocator::dhat;
+use hero::allocator::finish_heap_profile;
 ```
 
 ## Environment
 
-This feature does not define environment variables.
+- `HERO_HEAP_PROFILE`
 
 ## Selection Notes
 

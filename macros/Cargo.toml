@@ -1,6 +1,6 @@
 [package]
 name = "midwess-hero-macros"
-version = "1.6.0"
+version = "1.7.0"
 edition = "2021"
 description = "Attribute macros for midwess-hero: the process allocator and its memory profile"
 repository = "https://github.com/Midwess/hero"
@@ -17,6 +17,8 @@ proc-macro = true
 # jemalloc also serves the C library's malloc on Linux (midwess-hero's allocator-c-malloc),
 # so its options are read from `malloc_conf` instead of `_rjem_malloc_conf` there.
 c-malloc = []
+# midwess-hero's allocator-heap-profiling: dhat replaces jemalloc and profiles `main`.
+heap-profiling = []
 
 [dependencies]
 proc-macro-crate = "3"
